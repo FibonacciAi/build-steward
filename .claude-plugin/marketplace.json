@@ -1,0 +1,21 @@
+{
+  "name": "build-steward",
+  "description": "Local-first build and agent workspace hygiene for power users.",
+  "owner": {
+    "name": "FibonacciAi",
+    "url": "https://github.com/FibonacciAi"
+  },
+  "plugins": [
+    {
+      "name": "build-steward",
+      "displayName": "Build Steward",
+      "source": "./plugins/build-steward",
+      "description": "Know what is safe. Reclaim with receipts.",
+      "version": "0.1.1",
+      "author": {
+        "name": "FibonacciAi",
+        "url": "https://github.com/FibonacciAi"
+      }
+    }
+  ]
+}

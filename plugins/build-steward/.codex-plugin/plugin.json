@@ -1,0 +1,33 @@
+{
+  "name": "build-steward",
+  "version": "0.1.1",
+  "description": "Audit agent and build residue, prepare exact reclaim plans, and apply only approved safe items with receipts.",
+  "author": {
+    "name": "FibonacciAi",
+    "url": "https://github.com/FibonacciAi"
+  },
+  "homepage": "https://github.com/FibonacciAi/build-steward",
+  "repository": "https://github.com/FibonacciAi/build-steward",
+  "license": "MIT",
+  "keywords": ["disk-space", "build-cache", "xcode", "worktrees", "local-first"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Build Steward",
+    "shortDescription": "Audit local build residue",
+    "longDescription": "Know what is safe to reclaim across build caches, temporary agent workspaces, simulators, and app candidates. Build Steward stays local, fails closed under uncertainty, and requires an exact approved plan before removal.",
+    "developerName": "FibonacciAi",
+    "websiteURL": "https://github.com/FibonacciAi/build-steward",
+    "privacyPolicyURL": "https://github.com/FibonacciAi/build-steward/blob/main/docs/privacy.md",
+    "termsOfServiceURL": "https://github.com/FibonacciAi/build-steward/blob/main/docs/terms.md",
+    "composerIcon": "./assets/build-steward-icon.png",
+    "logo": "./assets/build-steward-icon.png",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Audit build and agent residue on this Mac. Read only.",
+      "Show only items proven inactive and rebuildable.",
+      "Prepare a safe reclaim plan and protect active work."
+    ],
+    "brandColor": "#385A4F"
+  }
+}

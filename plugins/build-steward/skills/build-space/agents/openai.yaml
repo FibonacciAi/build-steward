@@ -1,0 +1,7 @@
+interface:
+  display_name: "Build Steward"
+  short_description: "Safe disk hygiene for agent-heavy builds"
+  brand_color: "#385A4F"
+  default_prompt: "Use $build-space to audit build and agent residue on this Mac without deleting anything."
+policy:
+  allow_implicit_invocation: true

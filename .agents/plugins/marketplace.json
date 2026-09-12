@@ -1,0 +1,20 @@
+{
+  "name": "build-steward",
+  "interface": {
+    "displayName": "Build Steward"
+  },
+  "plugins": [
+    {
+      "name": "build-steward",
+      "source": {
+        "source": "local",
+        "path": "./plugins/build-steward"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
