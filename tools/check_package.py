@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/build-steward"
 EXPECTED_NAME = "build-steward"
-EXPECTED_VERSION = "0.1.1"
+EXPECTED_VERSION = "0.2.0"
 
 
 def load_json(path: Path):
@@ -33,6 +33,7 @@ def main() -> int:
         ROOT / ".agents/plugins/marketplace.json",
         ROOT / ".claude-plugin/marketplace.json",
         PLUGIN / ".codex-plugin/plugin.json",
+        PLUGIN / "plugin.json",
         PLUGIN / ".claude-plugin/plugin.json",
         PLUGIN / "skills/build-space/SKILL.md",
         PLUGIN / "skills/build-space/agents/openai.yaml",
@@ -50,6 +51,7 @@ def main() -> int:
         return 1
 
     codex = load_json(PLUGIN / ".codex-plugin/plugin.json")
+    portable = load_json(PLUGIN / "plugin.json")
     claude = load_json(PLUGIN / ".claude-plugin/plugin.json")
     openai_market = load_json(ROOT / ".agents/plugins/marketplace.json")
     claude_market = load_json(ROOT / ".claude-plugin/marketplace.json")
@@ -79,11 +81,17 @@ def main() -> int:
         require(all(isinstance(value, str) and len(value) <= 128 for value in prompts), "OpenAI starter prompt exceeds 128 characters", failures)
 
     interface = codex.get("interface", {})
+    require(portable.get("name") == EXPECTED_NAME and portable.get("version") == EXPECTED_VERSION, "portable identity/version mismatch", failures)
+    require(portable.get("extensions", {}).get("com.openai", {}).get("interface") == interface, "portable listing differs from compatibility overlay", failures)
+    require(not any(key in portable for key in ("interface", "skills", "apps", "mcpServers")), "portable manifest contains legacy top-level declarations", failures)
+    require(len(interface.get("shortDescription", "")) <= 30, "subtitle exceeds 30 characters", failures)
+    require(bool(portable.get("extensions", {}).get("com.openai", {}).get("publication", {}).get("release_notes")), "release notes missing", failures)
     require(interface.get("shortDescription") == "Audit local build residue", "OpenAI subtitle mismatch", failures)
     for field, expected in (
         ("websiteURL", "https://github.com/FibonacciAi/build-steward"),
         ("privacyPolicyURL", "https://github.com/FibonacciAi/build-steward/blob/main/docs/privacy.md"),
         ("termsOfServiceURL", "https://github.com/FibonacciAi/build-steward/blob/main/docs/terms.md"),
+        ("supportURL", "https://github.com/FibonacciAi/build-steward/blob/main/docs/support.md"),
     ):
         require(interface.get(field) == expected, f"OpenAI {field} mismatch", failures)
     icon_path = PLUGIN / "assets/build-steward-icon.png"
@@ -118,6 +126,8 @@ def main() -> int:
     forbidden = (private_home, *private_project_markers)
     unfinished_marker = "[" + "TODO:"
     for path in ROOT.rglob("*"):
+        if ".git" in path.relative_to(ROOT).parts:
+            continue
         if not path.is_file() or path.suffix in {".pyc", ".png"}:
             continue
         try:
@@ -128,7 +138,7 @@ def main() -> int:
             require(marker not in text, f"private/local marker found in {path.relative_to(ROOT)}", failures)
         require(unfinished_marker not in text, f"unfinished scaffold placeholder in {path.relative_to(ROOT)}", failures)
 
-    symlinks = [str(path.relative_to(ROOT)) for path in ROOT.rglob("*") if path.is_symlink()]
+    symlinks = [str(path.relative_to(ROOT)) for path in ROOT.rglob("*") if ".git" not in path.relative_to(ROOT).parts and path.is_symlink()]
     require(not symlinks, f"package contains symlinks: {symlinks}", failures)
 
     if failures:

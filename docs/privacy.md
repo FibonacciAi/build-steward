@@ -1,6 +1,6 @@
 # Privacy
 
-Build Steward 0.1.1 runs locally and only when invoked. It makes no network requests and has no telemetry, remote service, account, daemon, dashboard, hooks, MCP server, scheduler, or background monitor.
+Build Steward 0.2.0 runs locally and only when invoked. It makes no network requests and has no telemetry, remote service, account, daemon, dashboard, hooks, MCP server, scheduler, or background monitor.
 
 Headroom reservations store local build bookkeeping: client type, workspace identity, expected peak and floor, outcome, timestamps, and any cache or work roots supplied by the caller. Audits read filesystem metadata needed for classification, including path identity, ownership, timestamps, allocation, file type, repository markers, mount boundaries, and activity checks. Apart from the limited app identity fields below, candidate payload contents are not read.
 

@@ -6,7 +6,7 @@ Build Steward is a local-first plugin for power users running many Codex, ChatGP
 
 It is intentionally not a general disk cleaner.
 
-## What v0.1.1 handles
+## What v0.2.0 handles
 
 - Xcode DerivedData candidates and temporary Xcode distribution pipelines
 - large agent/session directories under explicitly inspected temporary roots
@@ -55,6 +55,30 @@ python3 -m unittest discover -s tests -v
 
 ## Status
 
-Version 0.1.1 is a skills-plus-local-engine release. Hooks, scheduled monitoring, automatic policies, application management, and simulator deletion are deliberately out of scope.
+Version 0.2.0 is a skills-plus-local-engine release. Hooks, scheduled monitoring, automatic policies, application management, and simulator deletion are deliberately out of scope.
 
 Published by [FibonacciAi](https://github.com/FibonacciAi). See the [repository](https://github.com/FibonacciAi/build-steward), [privacy policy](https://github.com/FibonacciAi/build-steward/blob/main/docs/privacy.md), [terms](https://github.com/FibonacciAi/build-steward/blob/main/docs/terms.md), and [issue tracker](https://github.com/FibonacciAi/build-steward/issues).
+
+## Bounded Go cache cleanup
+
+Use `audit --go-cache-root <attributed-compilation-cache>` to inspect only
+canonical flat compilation-cache shards. Add repeatable `--protect-root` values
+for active work, current deliverables and evidence. The automatic macOS profile
+does not discover Go caches. Modules, toolchains, fuzz corpora, source, mixed
+layouts and links remain outside cleanup. Removing a shard makes a later build
+recompile; keep source, dependency caches and toolchains available.
+
+Prepare and approve one exact selection before applying it. Each batch is
+limited to 100 items and 10 GiB. Process, layout, open-handle and shared reservation
+checks run again at execution. Recent or uncertain work remains protected.
+
+Codex marketplace installation uses the existing repository identity:
+
+```sh
+codex plugin marketplace add FibonacciAi/build-steward
+codex plugin add build-steward@build-steward
+```
+
+The public OpenAI directory is a separate review and publication workflow.
+A GitHub tag, archive or marketplace install does not establish public review
+approval. Hosted AI sessions without a local shell provide guidance only.

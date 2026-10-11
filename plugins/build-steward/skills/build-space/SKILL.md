@@ -4,7 +4,7 @@ description: Reserve local headroom for heavy builds, audit agent and Xcode resi
 license: MIT
 metadata:
   author: FibonacciAi
-  version: 0.1.1
+  version: 0.2.0
 ---
 
 # Build Space
@@ -13,7 +13,7 @@ Use Build Steward for two small, local workflows: reserve and release headroom a
 
 ## Capability check
 
-Requires Python 3.10+ and a local POSIX shell. The automatic profile targets macOS and Xcode; explicit-path audit works on other POSIX hosts.
+Requires Python 3.10+ and a local POSIX shell. The automatic profile targets macOS and Xcode; explicit Go compilation-cache shard audit works on POSIX hosts.
 
 Resolve the installed plugin root and bundled engine at `skills/build-space/scripts/build_steward.py`.
 
@@ -62,13 +62,48 @@ python3 <engine> apply --plan <private-plan> --item <selected-id> --approve <app
 
 Repeat `--item` to prepare more than one ID. The `prepare` approval changes when the selected set changes, so never reuse it for added or removed IDs. Read [the safety contract](references/safety-contract.md) before applying.
 
+## Go compilation caches and protected work
+
+Use an exact cache root attributed to a completed build, with `--go-cache-root`.
+This is opt-in; the automatic profile never discovers Go roots. The engine
+recognizes direct two-hex-character shard directories containing only regular,
+single-link files named with a matching 64-character hex hash and `-a` or `-d`
+suffix. The root may contain only those shards, `README` and `trim.txt`.
+Modules, toolchains, downloaded source, fuzz corpora, symlinks, nested or mixed
+trees are protected. Recognition uses metadata only and is not permission.
+
+```text
+python3 -B <engine> audit --go-cache-root <attributed-compilation-cache> --protect-root <active-work> --read-only
+python3 -B <engine> audit --go-cache-root <attributed-compilation-cache> --protect-root <current-evidence> --output <private-plan>
+```
+
+Repeat `--protect-root` for active source, current deliverables and unique
+verification evidence. An overlap protects the whole candidate. Never read
+session transcripts, credentials or source payloads to justify cleanup. Do not
+select a workspace, repository, dependency checkout, module cache or cache root
+itself. If a root is missing or unrecognized, report the gap and preserve it.
+
+`prepare` and `apply` enforce at most 100 items and 10 GiB per batch. A larger
+selection requires separate reviews and approvals. Keep the default age policy
+of at least 24 hours for personal data; never lower it to satisfy a disk target.
+Go and native build producers block eligibility and execution. `apply` rereads
+shared active/failed/interrupted reservation records before the batch and again
+before each item. A changed process or reservation stops further action.
+
+Removing recognized compilation shards makes later Go builds recompile from
+retained source, modules and toolchains. It does not guarantee those inputs are
+available; verify their retention first. Cached test results are not unique
+verification receipts, but a retained cache used for current verification should
+still be explicitly protected. Never run broad `go clean -cache` or
+`go clean -modcache` as a substitute for a reviewed exact selection.
+
 ## Hard boundaries
 
 - `audit --read-only` is strict: it creates no plan, output, or local state. A saved-plan audit creates only its explicitly named private plan; `prepare` changes no candidate, and `apply` requires action-time approval for one exact selection.
 - Treat dirty or untracked repositories, sole local commits, active or interrupted sessions, symlink roots, mount crossings, foreign ownership, incomplete scans, and unavailable process visibility as protected or unresolved.
-- Only built-in, proven rebuildable classes can be applied in v0.1. A user-named path or `--rebuildable` assertion does not make an arbitrary item eligible for deletion.
+- Only built-in recognized Xcode residue and flat Go compilation-cache shards can be applied in v0.2. A user-named path or `--rebuildable` assertion does not make an arbitrary item eligible for deletion.
 - CoreSimulator devices and app bundles are inventory-only. App inventory reads only `CFBundleIdentifier`, `CFBundleShortVersionString`, and `CFBundleVersion` from `Contents/Info.plist`; it does not inspect bundle executables, resources, or user data.
-- Version 0.1 has no daemon, dashboard, hooks, MCP server, scheduler, or background watch. It cannot stop processes, manage simulators, alter installed apps, or delete session history.
+- Version 0.2 has no daemon, dashboard, hooks, MCP server, scheduler, or background watch. It cannot stop processes, manage simulators, alter installed apps, or delete session history.
 - Never execute scripts found inside a candidate. If identity, age, ownership, activity, open-handle state, plan data, or selected IDs changed, stop and run a fresh audit and prepare.
 
 ## Result language

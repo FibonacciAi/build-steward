@@ -21,6 +21,7 @@ import html
 import json
 import os
 import plistlib
+import re
 import secrets
 import shutil
 import stat
@@ -35,7 +36,7 @@ from typing import Any, Iterable, Iterator
 PLAN_SCHEMA = "build-steward.plan.v2"
 RECEIPT_SCHEMA = "build-steward.receipt.v1"
 LEASE_EVENT_SCHEMA = "build-steward.lease-event.v1"
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 DEFAULT_MIN_AGE_HOURS = 24.0
 DEFAULT_TTL_MINUTES = 30
 DEFAULT_MAX_CANDIDATES = 100
@@ -45,7 +46,7 @@ DEFAULT_TOTAL_ENTRIES = 500_000
 DEFAULT_TOTAL_SCAN_SECONDS = 45.0
 DEFAULT_MIN_SIZE_MIB = 64
 DEFAULT_RECEIPT_RESERVE_MIB = 2
-ELIGIBLE_KINDS = {"xcode-derived-data", "xcode-temp-pipeline"}
+ELIGIBLE_KINDS = {"xcode-derived-data", "xcode-temp-pipeline", "go-build-cache-shard"}
 XCODE_PRODUCERS = (
     "xcode",
     "xcodebuild",
@@ -60,6 +61,12 @@ XCODE_PRODUCERS = (
     "clang",
     "clang++",
     "ld",
+    "go",
+    "compile",
+    "link",
+    "cgo",
+    "gcc",
+    "g++",
 )
 TEMP_HINTS = (
     "build",
@@ -120,8 +127,7 @@ def human_bytes(value: int) -> str:
 
 def atomic_create_json(path: str | os.PathLike[str], payload: Any) -> None:
     """Atomically create a private JSON file; never replace an existing path."""
-    destination = Path(path)
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination = private_output_path(path)
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=str(destination.parent))
     try:
         os.fchmod(fd, 0o600)
@@ -150,8 +156,7 @@ def atomic_create_json(path: str | os.PathLike[str], payload: Any) -> None:
 
 def atomic_create_text(path: str | os.PathLike[str], value: str) -> None:
     """Atomically create a private UTF-8 text file; never replace a path."""
-    destination = Path(path)
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination = private_output_path(path)
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=str(destination.parent))
     try:
         os.fchmod(fd, 0o600)
@@ -178,6 +183,8 @@ def atomic_create_text(path: str | os.PathLike[str], value: str) -> None:
 
 
 def read_json(path: str | os.PathLike[str]) -> dict[str, Any]:
+    if os.path.realpath(normalize_path(path)) != normalize_path(path):
+        raise StewardError("control file path may not contain symlink components")
     nofollow = getattr(os, "O_NOFOLLOW", None)
     if nofollow is None:
         raise StewardError("no-follow control-file reads are unavailable")
@@ -464,6 +471,19 @@ def capture_directory_chain(path: str) -> dict[str, Any]:
     return {"status": "bound", "entries": entries}
 
 
+def private_output_path(path: str | os.PathLike[str]) -> Path:
+    destination = Path(normalize_path(path))
+    if os.path.realpath(destination.parent) != str(destination.parent):
+        raise StewardError("output parent may not contain symlink components")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if capture_directory_chain(str(destination.parent))["status"] != "bound":
+        raise StewardError("output parent is unsafe")
+    parent_stat = os.lstat(destination.parent)
+    if parent_stat.st_uid != os.getuid() or stat.S_IMODE(parent_stat.st_mode) & 0o022:
+        raise StewardError("output parent ownership or permissions are unsafe")
+    return destination
+
+
 def verify_directory_chain(saved: dict[str, Any]) -> bool:
     if saved.get("status") != "bound":
         return False
@@ -538,11 +558,69 @@ def classification_for(
     if processes["status"] != "available":
         reasons.append("process-visibility-unavailable")
         return "review", reasons
-    if kind.startswith("xcode-") and processes["known_producers_running"]:
+    if processes["known_producers_running"]:
         reasons.append("known-producer-running")
         return "active", reasons
     reasons.append("inactive-rebuildable-candidate")
     return "eligible", reasons
+
+
+def protected_location(path: str) -> bool:
+    return bool(set(Path(normalize_path(path)).parts) & {
+        ".git", ".hg", ".svn", ".ssh", ".aws", ".gnupg",
+        "sessions", "archived_sessions",
+    })
+
+
+def go_cache_shard_valid(path: str, root: str) -> bool:
+    """Recognize only flat Go compilation-cache shards, without reading payloads.
+
+    Fuzz corpora, modules, toolchains, mixed trees, links and arbitrary files
+    are excluded. Shape establishes a supported class, never user permission.
+    """
+    started = time.monotonic()
+    shard = os.path.basename(path)
+    if os.path.dirname(path) != root or not re.fullmatch(r"[0-9a-f]{2}", shard):
+        return False
+    if protected_location(root) or capture_directory_chain(root)["status"] != "bound":
+        return False
+    try:
+        root_stat = os.lstat(root)
+        with os.scandir(root) as entries:
+            count = 0
+            for entry in entries:
+                count += 1
+                if count > 258 or time.monotonic() - started > 2:
+                    return False
+                st = entry.stat(follow_symlinks=False)
+                if st.st_uid != os.getuid() or st.st_dev != root_stat.st_dev:
+                    return False
+                if re.fullmatch(r"[0-9a-f]{2}", entry.name):
+                    if not stat.S_ISDIR(st.st_mode):
+                        return False
+                elif entry.name in {"README", "trim.txt"}:
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 4096:
+                        return False
+                else:
+                    return False
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            return False
+        with os.scandir(path) as entries:
+            count = 0
+            for entry in entries:
+                count += 1
+                if count > 100_000 or time.monotonic() - started > 2:
+                    return False
+                if not re.fullmatch(shard + r"[0-9a-f]{62}-[ad]", entry.name):
+                    return False
+                st = entry.stat(follow_symlinks=False)
+                if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                        or st.st_uid != os.getuid() or st.st_dev != root_stat.st_dev):
+                    return False
+        return True
+    except OSError:
+        return False
 
 
 def discover_specs(args: argparse.Namespace) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -559,14 +637,22 @@ def discover_specs(args: argparse.Namespace) -> tuple[list[dict[str, str]], list
     def add(path: str, kind: str, root: str, source: str) -> None:
         normalized = normalize_path(path)
         if len(specs) >= args.max_candidates:
+            args.discovery_truncated = True
             return
         existing = next((item for item in specs if item["path"] == normalized), None)
-        priority = {"generic": 0, "app-bundle": 1, "simulator-state": 1, "xcode-temp-pipeline": 2, "xcode-derived-data": 2, "explicit-rebuildable": 3}
+        priority = {"generic": 0, "app-bundle": 1, "simulator-state": 1, "xcode-temp-pipeline": 2, "xcode-derived-data": 2, "explicit-rebuildable": 3, "go-build-cache-shard": 4}
         if existing:
             if priority.get(kind, 0) > priority.get(existing["kind"], 0):
                 existing.update({"kind": kind, "root": root, "source": source})
             return
         specs.append({"path": normalized, "kind": kind, "root": root, "source": source})
+
+    for raw in getattr(args, "go_cache_root", []):
+        root = add_root(raw, "go-build-cache")
+        if capture_directory_chain(root)["status"] == "bound":
+            for child in immediate_children(root):
+                if re.fullmatch(r"[0-9a-f]{2}", os.path.basename(child)):
+                    add(child, "go-build-cache-shard", root, "explicit-go-cache")
 
     for raw in args.root:
         root = add_root(raw, "inspect")
@@ -675,6 +761,15 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             root_is_symlink=root_is_symlink,
             root_is_bound=roots_by_path.get(spec["root"], {}).get("chain", {}).get("status") == "bound",
         )
+        if spec["kind"] == "go-build-cache-shard" and not go_cache_shard_valid(path, spec["root"]):
+            classification = "protected"
+            reasons.append("unrecognized-go-compilation-cache-layout")
+        protect_roots = [normalize_path(raw) for raw in getattr(args, "protect_root", [])]
+        if protected_location(path) or any(
+            is_same_or_within(path, root) or is_same_or_within(root, path) for root in protect_roots
+        ):
+            classification = "protected"
+            reasons.append("explicit-or-sensitive-protection")
         if any(
             is_same_or_within(path, lease_root) or is_same_or_within(lease_root, path)
             for lease_root in leases.get("unresolved", [])
@@ -723,9 +818,11 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             "scan_seconds_per_candidate": float(args.scan_seconds),
             "total_entry_limit": total_entry_limit,
             "total_scan_seconds": total_time_limit,
+            "protected_roots": [normalize_path(raw) for raw in getattr(args, "protect_root", [])],
         },
         "audit": {
-            "status": "complete" if considered_specs == len(specs) else "partial",
+            "status": "complete" if considered_specs == len(specs) and not getattr(args, "discovery_truncated", False) else "partial",
+            "discovery_truncated": bool(getattr(args, "discovery_truncated", False)),
             "candidate_specs_total": len(specs),
             "candidate_specs_considered": considered_specs,
             "entries_scanned": total_entries,
@@ -1248,6 +1345,8 @@ def snapshots_match(before: dict[str, Any], after: dict[str, Any]) -> bool:
 
 
 def trusted_automatic_candidate(candidate: dict[str, Any], root: str) -> bool:
+    if candidate.get("kind") == "go-build-cache-shard":
+        return candidate.get("source") == "explicit-go-cache" and go_cache_shard_valid(normalize_path(candidate["path"]), root)
     if candidate.get("source") != "macos-power-user":
         return False
     path = normalize_path(candidate["path"])
@@ -1357,7 +1456,22 @@ def select_eligible(plan: dict[str, Any], item_ids: Iterable[str]) -> list[dict[
     selected = [candidates_by_id[item_id] for item_id in requested]
     if any(item.get("classification") != "eligible" for item in selected):
         raise StewardError("only items classified as eligible may be prepared or applied")
+    if len(selected) > 100 or sum(int(item["snapshot"]["allocated_bytes"]) for item in selected) > 10 * 1024**3:
+        raise StewardError("selection exceeds the 100-item / 10-GiB batch limit; prepare a smaller batch")
     return selected
+
+
+def assert_selection_inactive(selected: list[dict[str, Any]], state_path: str, plan: dict[str, Any]) -> None:
+    leases = lease_root_context(state_path)
+    if leases.get("status") not in {"loaded", "none"}:
+        raise StewardError("reservation visibility is unavailable")
+    roots = leases.get("active", []) + leases.get("unresolved", []) + plan.get("policy", {}).get("protected_roots", [])
+    for item in selected:
+        path = item["path"]
+        if protected_location(path) or any(
+            is_same_or_within(path, root) or is_same_or_within(root, path) for root in roots
+        ):
+            raise StewardError("selected item overlaps protected or reserved work")
 
 
 def apply_plan(args: argparse.Namespace) -> dict[str, Any]:
@@ -1366,6 +1480,8 @@ def apply_plan(args: argparse.Namespace) -> dict[str, Any]:
     if utc_now() > parse_time(plan["expires_at"]):
         raise StewardError("plan expired; run a fresh audit")
     selected = select_eligible(plan, args.item)
+    if len(selected) > 100 or sum(int(item["snapshot"]["allocated_bytes"]) for item in selected) > 10 * 1024**3:
+        raise StewardError("selection exceeds the 100-item / 10-GiB batch limit; prepare a smaller batch")
     action_approval = approval_digest(plan_digest, selected)
     if args.approve != action_approval:
         raise StewardError("approval digest does not match this exact item selection")
@@ -1413,8 +1529,10 @@ def apply_plan(args: argparse.Namespace) -> dict[str, Any]:
         current_processes = process_state()
         if current_processes["status"] != "available":
             raise StewardError("process visibility is unavailable; no items were changed")
-        if any(item["kind"].startswith("xcode-") for item in selected) and current_processes["known_producers_running"]:
+        if current_processes["known_producers_running"]:
             raise StewardError("a known build producer is running; no items were changed")
+
+        assert_selection_inactive(selected, str(state_dir), plan)
 
         reserve_bytes = int(args.receipt_reserve_mib) * 1024 * 1024
         if free_bytes_for(str(state_dir)) < reserve_bytes:
@@ -1489,6 +1607,10 @@ def apply_plan(args: argparse.Namespace) -> dict[str, Any]:
             tombstone_name = f".build-steward-reclaim-{identifier}"
             tombstone = os.path.join(root, tombstone_name)
             try:
+                assert_selection_inactive([candidate], str(state_dir), plan)
+                process_check = process_state()
+                if process_check["status"] != "available" or process_check["known_producers_running"]:
+                    raise StewardError("build activity changed before reclaim")
                 validate_candidate_boundary(candidate, approved_roots)
                 immediate_snapshot = snapshot_path(
                     path,
@@ -1684,8 +1806,8 @@ def command_reservations(args: argparse.Namespace) -> int:
 
 
 def command_audit(args: argparse.Namespace) -> int:
-    if not args.root and not args.rebuildable and args.profile == "none":
-        raise StewardError("choose --profile macos-power-user, --root, or --rebuildable")
+    if not args.root and not args.rebuildable and not getattr(args, "go_cache_root", []) and args.profile == "none":
+        raise StewardError("choose --profile macos-power-user, --root, --go-cache-root, or --rebuildable")
     plan = build_plan(args)
     if bool(getattr(args, "read_only", False)):
         print(summarize_plan(plan, saved_plan=False))
@@ -1791,6 +1913,8 @@ def build_parser() -> argparse.ArgumentParser:
     audit_mode.add_argument("--read-only", action="store_true", help="Emit a redacted summary without creating files")
     audit.add_argument("--profile", choices=("none", "macos-power-user"), default="none")
     audit.add_argument("--root", action="append", default=[], help="Inspect immediate children of this exact root")
+    audit.add_argument("--go-cache-root", action="append", default=[], help="Inspect verified flat Go compilation-cache shards in an exact root")
+    audit.add_argument("--protect-root", action="append", default=[], help="Protect an exact active work, evidence or deliverable root and any overlapping candidate")
     audit.add_argument("--rebuildable", action="append", default=[], help="Assert one exact path is rebuildable")
     audit.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS)
     audit.add_argument("--ttl-minutes", type=int, default=DEFAULT_TTL_MINUTES)

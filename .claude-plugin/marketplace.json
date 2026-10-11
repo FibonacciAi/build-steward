@@ -11,7 +11,7 @@
       "displayName": "Build Steward",
       "source": "./plugins/build-steward",
       "description": "Know what is safe. Reclaim with receipts.",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "author": {
         "name": "FibonacciAi",
         "url": "https://github.com/FibonacciAi"

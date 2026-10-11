@@ -4,7 +4,7 @@
 
 Build Steward helps Codex, ChatGPT, and Claude power users keep heavy local builds from exhausting disk space. It coordinates shared build headroom, audits a bounded set of known build locations, and reclaims only an exact selection after review.
 
-Version 0.1.1 has two on-demand workflows:
+Version 0.2.0 has two on-demand workflows:
 
 1. Before a heavy build, reserve its expected peak space above a hard free-space floor. Release the reservation when the build succeeds, fails, or is interrupted. A reservation is local bookkeeping; it does not allocate or delete files.
 2. When space needs review, run a bounded audit, prepare specific eligible item IDs for local inspection, then apply only that same selection with the selection-specific approval from `prepare`. Every apply writes a local before/after receipt.
@@ -27,7 +27,7 @@ The `--client` value may be `codex`, `claude`, `chatgpt`, or `other`. `release -
 
 The macOS profile inventories Xcode build residue, agent-related temporary candidates, simulator state, and possible duplicate or leftover app bundles. Simulator and app entries are inventory-only. For an app candidate, Build Steward reads only `CFBundleIdentifier`, `CFBundleShortVersionString`, and `CFBundleVersion` from `Contents/Info.plist`; it does not inspect the executable, resources, or user data.
 
-## Deliberate v0.1 limits
+## Deliberate v0.2 limits
 
 Build Steward is a local skill plus an on-demand, standard-library Python CLI. It has no daemon, dashboard, hooks, MCP server, scheduler, telemetry, network client, account, or dependency download. It does not watch in the background, stop processes, manage simulators, alter installed apps, or delete session history.
 
@@ -58,3 +58,27 @@ Build Steward is published by [FibonacciAi](https://github.com/FibonacciAi). Sou
 ## Public-release boundary
 
 The repository contains synthetic fixtures only. Publishing the repository, choosing publisher URLs, and submitting either marketplace listing are external actions and happen only after an explicit release approval.
+
+## Bounded Go cache cleanup
+
+Use `audit --go-cache-root <attributed-compilation-cache>` to inspect only
+canonical flat compilation-cache shards. Add repeatable `--protect-root` values
+for active work, current deliverables and evidence. The automatic macOS profile
+does not discover Go caches. Modules, toolchains, fuzz corpora, source, mixed
+layouts and links remain outside cleanup. Removing a shard makes a later build
+recompile; keep source, dependency caches and toolchains available.
+
+Prepare and approve one exact selection before applying it. Each batch is
+limited to 100 items and 10 GiB. Process, layout, open-handle and shared reservation
+checks run again at execution. Recent or uncertain work remains protected.
+
+Codex marketplace installation uses the existing repository identity:
+
+```sh
+codex plugin marketplace add FibonacciAi/build-steward
+codex plugin add build-steward@build-steward
+```
+
+The public OpenAI directory is a separate review and publication workflow.
+A GitHub tag, archive or marketplace install does not establish public review
+approval. Hosted AI sessions without a local shell provide guidance only.
