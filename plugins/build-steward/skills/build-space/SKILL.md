@@ -86,6 +86,8 @@ itself. If a root is missing or unrecognized, report the gap and preserve it.
 `prepare` and `apply` enforce at most 100 items and 10 GiB per batch. A larger
 selection requires separate reviews and approvals. Keep the default age policy
 of at least 24 hours for personal data; never lower it to satisfy a disk target.
+The engine also enforces a hard 6-hour floor: `--min-age-hours` below 6 is refused, and apply
+refuses any item changed in the last 6 hours even with a valid approval.
 Go and native build producers block eligibility and execution. `apply` rereads
 shared active/failed/interrupted reservation records before the batch and again
 before each item. A changed process or reservation stops further action.

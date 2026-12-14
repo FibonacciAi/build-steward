@@ -7,6 +7,7 @@ import os
 import stat
 import tempfile
 import time
+import contextlib
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -20,6 +21,9 @@ SPEC = importlib.util.spec_from_file_location("build_steward", ENGINE_PATH)
 assert SPEC and SPEC.loader
 build_steward = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_steward)
+# Fixtures can back-date mtime but not ctime, so the apply-time age floor is tested on its own below.
+REAL_AGE_FLOOR_HOURS = build_steward.MIN_AGE_FLOOR_HOURS
+build_steward.MIN_AGE_FLOOR_HOURS = 0.0
 
 
 def audit_args(*, root: Path | None = None, rebuildable: Path | None = None) -> SimpleNamespace:
@@ -234,6 +238,38 @@ class BuildStewardTests(unittest.TestCase):
             self.assertTrue(untouched.exists())
             self.assertEqual(receipt["effects"][0]["status"], "reclaimed")
             self.assertTrue(receipt_path.exists())
+
+    def test_apply_refuses_recently_touched_item_even_with_valid_approval(self) -> None:
+        with temporary_directory() as directory:
+            parent = Path(directory)
+            candidate = make_old_tree(parent)
+            plan = make_eligible_plan(candidate)
+            plan_path = parent / "plan.json"
+            build_steward.atomic_create_json(plan_path, plan)
+            selected = [plan["candidates"][0]]
+            args = SimpleNamespace(
+                plan=str(plan_path),
+                approve=build_steward.approval_digest(plan["plan_digest"], selected),
+                item=[plan["candidates"][0]["id"]],
+                receipt=str(parent / "receipt.json"),
+                state_dir=str(parent / "state"),
+                receipt_reserve_mib=0,
+            )
+            with mock.patch.object(build_steward, "MIN_AGE_FLOOR_HOURS", REAL_AGE_FLOOR_HOURS), mock.patch.object(
+                build_steward, "process_state", return_value=AVAILABLE
+            ), mock.patch.object(build_steward, "check_open_handles", return_value="clear"), mock.patch.object(
+                build_steward, "trusted_automatic_candidate", return_value=True
+            ):
+                with self.assertRaises(build_steward.StewardError):
+                    build_steward.apply_plan(args)
+            self.assertTrue(candidate.exists())
+
+    def test_cli_refuses_min_age_below_floor(self) -> None:
+        with mock.patch.object(build_steward, "MIN_AGE_FLOOR_HOURS", REAL_AGE_FLOOR_HOURS):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                build_steward.build_parser().parse_args(["audit", "--read-only", "--min-age-hours", "0"])
+            parsed = build_steward.build_parser().parse_args(["audit", "--read-only", "--min-age-hours", "6"])
+            self.assertEqual(parsed.min_age_hours, 6.0)
 
     def test_changed_candidate_is_skipped(self) -> None:
         with temporary_directory() as directory:

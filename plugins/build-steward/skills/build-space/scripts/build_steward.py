@@ -38,6 +38,8 @@ RECEIPT_SCHEMA = "build-steward.receipt.v1"
 LEASE_EVENT_SCHEMA = "build-steward.lease-event.v1"
 VERSION = "0.2.0"
 DEFAULT_MIN_AGE_HOURS = 24.0
+# Hard floor: nothing touched in the last 6 hours is ever eligible, whatever the flags or plan say.
+MIN_AGE_FLOOR_HOURS = 6.0
 DEFAULT_TTL_MINUTES = 30
 DEFAULT_MAX_CANDIDATES = 100
 DEFAULT_MAX_ENTRIES = 100_000
@@ -1583,6 +1585,10 @@ def apply_plan(args: argparse.Namespace) -> dict[str, Any]:
             if not snapshots_match(candidate["snapshot"], current_snapshot):
                 preflight_results.append({"id": candidate["id"], "status": "stale-plan"})
                 continue
+            newest = max(current_snapshot["latest_mtime_ns"], current_snapshot["latest_ctime_ns"]) / 1_000_000_000
+            if time.time() - newest < MIN_AGE_FLOOR_HOURS * 3600.0:
+                preflight_results.append({"id": candidate["id"], "status": "blocked-too-recent"})
+                continue
             handles = check_open_handles(path)
             if handles != "clear":
                 preflight_results.append({"id": candidate["id"], "status": f"blocked-open-handles-{handles}"})
@@ -1939,7 +1945,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--go-cache-root", action="append", default=[], help="Inspect verified flat Go compilation-cache shards in an exact root")
     audit.add_argument("--protect-root", action="append", default=[], help="Protect an exact active work, evidence or deliverable root and any overlapping candidate")
     audit.add_argument("--rebuildable", action="append", default=[], help="Assert one exact path is rebuildable")
-    audit.add_argument("--min-age-hours", type=float, default=DEFAULT_MIN_AGE_HOURS)
+    audit.add_argument("--min-age-hours", type=min_age_hours, default=DEFAULT_MIN_AGE_HOURS)
     audit.add_argument("--ttl-minutes", type=int, default=DEFAULT_TTL_MINUTES)
     audit.add_argument("--max-candidates", type=int, default=DEFAULT_MAX_CANDIDATES)
     audit.add_argument("--max-entries", type=int, default=DEFAULT_MAX_ENTRIES)
@@ -1969,6 +1975,13 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--receipt-reserve-mib", type=int, default=DEFAULT_RECEIPT_RESERVE_MIB)
     apply.set_defaults(handler=command_apply)
     return parser
+
+
+def min_age_hours(value: str) -> float:
+    hours = float(value)
+    if not hours >= MIN_AGE_FLOOR_HOURS:
+        raise argparse.ArgumentTypeError(f"must be at least {MIN_AGE_FLOOR_HOURS:g} hours")
+    return hours
 
 
 def main(argv: list[str] | None = None) -> int:
