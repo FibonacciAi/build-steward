@@ -342,10 +342,29 @@ def snapshot_path(path: str, *, max_entries: int, max_seconds: float) -> dict[st
     }
 
 
+TRUSTED_TOOL_PATHS = {
+    "ps": ("/bin/ps", "/usr/bin/ps"),
+    "lsof": ("/usr/sbin/lsof", "/usr/bin/lsof", "/usr/local/sbin/lsof"),
+}
+SAFE_TOOL_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+
+
+def trusted_tool(name: str) -> str | None:
+    """Safety probes run only from fixed system paths, never from the caller's PATH."""
+    for candidate in TRUSTED_TOOL_PATHS[name]:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
 def process_state() -> dict[str, Any]:
+    ps = trusted_tool("ps")
+    if ps is None:
+        return {"status": "unavailable", "known_producers_running": []}
     try:
         completed = subprocess.run(
-            ["ps", "-axo", "comm="],
+            [ps, "-axo", "comm="],
+            env=SAFE_TOOL_ENV,
             check=False,
             capture_output=True,
             text=True,
@@ -368,7 +387,10 @@ def check_open_handles(path: str) -> str:
         return "unavailable"
     if stat.S_ISLNK(candidate_stat.st_mode):
         return "unavailable"
-    command = ["lsof", "-nP"]
+    lsof = trusted_tool("lsof")
+    if lsof is None:
+        return "unavailable"
+    command = [lsof, "-nP"]
     if stat.S_ISDIR(candidate_stat.st_mode):
         command.extend(["+D", path])
     else:
@@ -376,6 +398,7 @@ def check_open_handles(path: str) -> str:
     try:
         completed = subprocess.run(
             command,
+            env=SAFE_TOOL_ENV,
             check=False,
             capture_output=True,
             text=True,
